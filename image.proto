@@ -1,20 +1,20 @@
 syntax = "proto3";
 
-// Сообщение Picture для передачи бинарных данных изображения
+// Picture message for transferring binary image data
 message Picture {
-  string fileName = 1;      // Имя файла в Minio
-  string folderId = 2;      // ID документа в MongoDB
+  string fileName = 1;      // Filename in MinIO
+  string folderId = 2;      // Document ID in MongoDB
   string contentType = 3;
   bytes data = 4;
   int64 timestamp = 5;
 }
 
-// Запрос от клиента на добавление файла
+// Client request to upload a file
 message AddFileRequest {
-  string fileName = 1;      // Имя файла
-  string folder = 2;        // Целевая папка
-  string info = 3;          // Дополнительная информация
-  bytes data = 4;           // Сырые байты картинки
+  string fileName = 1;      // Filename
+  string folder = 2;        // Target folder
+  string info = 3;          // Additional metadata
+  bytes data = 4;           // Raw image bytes
 }
 
 message RewriteFileRequest {
@@ -23,35 +23,35 @@ message RewriteFileRequest {
   string fileId = 3;
 } 
 
-// Запрос от клиента на создание папки
+// Client request to create a folder
 message AddFolderRequest {
   string folderName = 1;
   string folder = 2;
   string info = 3;
 }
 
-// Стандартный текстовый ответ сервера на базовые операции
+// Standard text server response for basic operations
 message ServerResponse {
   string content = 1;
   string status = 2; 
 }
 
-// Запрос списка файлов по массиву ID из MongoDB
+// Request a list of files by an array of MongoDB IDs
 message FilesIds {
   repeated string mongoIds = 1;
 }
 
-// Запрос содержимого папки (файлы + вложенные папки)
+// Request folder contents (files + subfolders)
 message FilesFoldersListRequest {
   string folderName = 1;
 }
 
-// Запрос только файлов из папки
+// Request files only within a folder
 message FilesOnlyListRequest {
   string folderName = 1;
 }
 
-// Метаданные одного файла для отправки клиенту
+// Single file metadata sent to the client
 message FileInfo {
   string fileName = 1;
   string mongoId = 2;
@@ -59,12 +59,12 @@ message FileInfo {
   int64 size = 4;
 }
 
-// Запрос информации о сетевом пути
+// Request information about a network path
 message PathInfoRequest {
   string netPath = 1;
 }
 
-// Ответ сервера с информацией о пути (файл, папка или не существует)
+// Server response with path details (file, folder, or does not exist)
 message PathInfoResponse {
     string fileName = 1;
     string netPath = 2;
@@ -83,60 +83,58 @@ message FilePathResponse {
     int64 size = 4;
 }
 
-// Метаданные папки для отправки клиенту
+// Folder metadata sent to the client
 message FolderInfo {
   string folderName = 1;
   string url = 2;
 }
 
-// Ответ сервера со списками файлов и папок
+// Server response containing lists of files and folders
 message FilesFoldersListResponse {
   string folderName = 1;
   repeated FileInfo files = 2;
   repeated FolderInfo folders = 3;
-//  repeated FileInfo files = 1;
-//  repeated FolderInfo folders = 2;
 }
 
-// Ответ сервера только со списком файлов
+//  Server response containing a list of files only
 message FilesOnlyListResponse {
   repeated FileInfo files = 1;
 }
 
-// Запрос бакетов пользователя
+// Request user buckets
 message BucketsRequest {
   string userLogin = 1;
 }
 
-// Информация о бакете
+// Bucket details
 message BucketInfo {
   string bucketName = 1;
   string url = 2;
 }
 
-// Ответ сервера со списком бакетов
+// Server response with a list of buckets
 message BucketsList {
   repeated BucketInfo bucketInf = 1;
 }
 
-// Запрос на удаление файла
+// Request to delete a file
 message DeleteFileRequest {
   string fileName = 1;
   string mongoId = 2;
 }
 
-// Запрос на удаление папки
+// Request to delete a folder
 message DeleteFolderRequest {
   string folderName = 1;
   string fileId = 2;
 }
 
-// Запрос на удаление бакета
+// Request to delete a bucket
 message DeleteBucketRequest {
   string bucketName = 1;
 }
 
-// Запросы регистрации и авторизации
+// Registration and authentication requests
 message RegisterRequest {
   string userLogin = 1;
   string password = 2;
@@ -153,7 +151,7 @@ message AuthResponse {
   string error = 2;
 }
 
-// === КЛЮЧЕВОЙ КОНВЕРТ: КЛИЕНТ -> СЕРВЕР ===
+// === ROOT ENVELOPE: CLIENT -> SERVER ===
 message ClientEnvelope {
   enum Type {
     UNKNOWN = 0;
@@ -181,7 +179,7 @@ message ClientEnvelope {
   }
 }
 
-// === КЛЮЧЕВОЙ КОНВЕРТ: СЕРВЕР -> КЛИЕНТ ===
+// === ROOT ENVELOPE: SERVER -> CLIENT ===
 message ServerEnvelope {
   enum Type {
     UNKNOWN = 0;

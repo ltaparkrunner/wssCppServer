@@ -2,14 +2,14 @@
 
 FilenameInfo prepare_filename(const std::string& original_name) {
     std::filesystem::path p(original_name);
-    std::string ext = p.extension().string(); // Получаем расширение, например, ".jpg"
-    std::string fname = sanitize(p.filename().string()); // Получаем имя файла
+    std::string ext = p.extension().string(); // Extract the file extension (e.g., ".jpg")
+    std::string fname = sanitize(p.filename().string()); // Extract the filename
 
     if (!ext.empty() && ext.front() == '.') {
-        ext = ext.substr(1); // Убираем точку для записи в БД типа {type: "jpg"}
+        ext = ext.substr(1); // Strip the leading dot before storing in the DB (e.g., {type: "jpg"})
     }
     
-    // Генерируем случайный UUID v4
+    // Generate a random UUID v4
     boost::uuids::random_generator gen;
     boost::uuids::uuid u = gen();
     std::string uuid_str = boost::uuids::to_string(u);

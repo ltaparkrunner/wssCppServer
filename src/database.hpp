@@ -10,11 +10,11 @@ class Database {
 
 public:
     Database(const std::string& uri_str) {
-        // Защита парсера: отсекаем имя БД из URI, если оно там присутствует
+        // Parser safeguard: strip the database name from the URI if present
         std::string clean_uri = uri_str;
         size_t last_slash = uri_str.find_last_of('/');
         
-        // Если слэш найден после протокола mongodb:// (индекс 10)
+        // If a slash is found after the mongodb:// scheme (index 10)
         if (last_slash != std::string::npos && last_slash > 10) {
             clean_uri = uri_str.substr(0, last_slash);
             db_name_ = uri_str.substr(last_slash + 1);
@@ -24,7 +24,7 @@ public:
             db_name_ = "images_db";
         }
 
-        // Теперь URI гарантированно валиден для mongocxx::client
+        // The URI is now guaranteed to be valid for mongocxx::client
         mongocxx::uri uri{clean_uri};
         client_ = std::make_unique<mongocxx::client>(uri);
     }

@@ -40,9 +40,9 @@ using json = nlohmann::json;
 inline std::string url_decode(const std::string& in);
 inline std::map<std::string, std::string> parse_form_body(const std::string& body);
 
-// --- СЛОЙ 1: WEB SOCKET SECURE SESSION (Порт 8080) ---
+// --- LAYER 1: WEB SOCKET SECURE SESSION (Port 8080) --
 class WssSession : public std::enable_shared_from_this<WssSession> {
-    // Настраиваем тип WebSocket-стрима на точное совпадение с типом из HTTP-сессии
+    // Match the WebSocket stream type exactly to the one used in the HTTP session
     websocket::stream<beast::ssl_stream<tcp::socket>> ws_;
     beast::flat_buffer buffer_;
     Database& db_;
@@ -52,18 +52,14 @@ class WssSession : public std::enable_shared_from_this<WssSession> {
     http::request<http::string_body> upgrade_req_;
 
 public:
-    // Конструктор принимает УЖЕ ГОТОВЫЙ, полностью рабочий SSL-стрим,
-    // в котором Qt-клиент уже успешно прошел шифрование!
+    // Constructor accepts an established, active SSL stream after the client handshake
     WssSession(beast::ssl_stream<tcp::socket> ssl_stream, Database& db, Aws::S3::S3Client& s3, Config& cfg, std::string uid)
         : ws_(std::move(ssl_stream)), db_(db), s3_client_(s3), cfg_(cfg), user_id_(uid) {}
 
     void start(http::request<http::string_body> req) {
         upgrade_req_ = std::move(req);
         
-        // Отключаем таймауты Beast на время хэндшейка сокетов
-        //  beast::get_lowest_layer(ws_).expires_never();
-        
-        // Запускаем асинхронный WebSocket Handshake прямо поверх живого SSL
+        // Initiate the asynchronous WebSocket handshake over the active SSL stream
         ws_.async_accept(upgrade_req_, beast::bind_front_handler(&WssSession::on_accept, shared_from_this()));
     }
 
@@ -96,55 +92,34 @@ private:
     }
 
     void dispatch_protobuf_message(const ClientEnvelope& envelope) {
-/*
 
-
-                        if(envelope.reqUserBuckets){
-                            // console.log("Received bucket list request from user: ", req.user ? req.user.id : "Unknown");
-                            await handleGetUserBucket(ws, envelope.reqUserBuckets, s3Client, req.user ? req.user.id : "Unknown");
-                        }                   //      envelope.content
-                        if(envelope.addFile){
-                            // async function handleAddFile(msg, root, s3Client, BaseMessage, ws)
-                            await handleAddFile(ws, envelope.addFile, s3Client, req.user.id);
-                        }
-
-
-*/
         if (envelope.type() != ClientEnvelope_Type_CLIENT_MESSAGE) {
             std::cerr << "Received non-client message envelope." << std::endl;
             send_error("Unhandled or unknown envelope type.");
             return;
         }
         if(envelope.has_requserbuckets()) {
-            // std::cout << "Received UserBucketsRequest from user " << user_id_ << std::endl;
             handle_user_bucket(envelope.requserbuckets());            
         } 
         if (envelope.has_addfile()) {
-            // std::cout << "Received AddFileRequest from user " << user_id_ << std::endl;
             handle_add_file(envelope.addfile());
         } 
         else if (envelope.has_listrequest()) {
-            // std::coutstd::coutstd::cout << "Received FilesFoldersListRequest from user " << user_id_ << std::endl;
             handle_list_request(envelope.listrequest());
         } 
         else if (envelope.has_deletefile()) {
-            // std::cout << "Received DeleteFileRequest from user " << user_id_ << std::endl;
             handle_delete_file(envelope.deletefile());
         } 
         else if (envelope.has_filesidsrequest()) {
-            // std::cout << "Received FilesIdsRequest from user " << user_id_ << std::endl;
             handle_files_ids_request(envelope.filesidsrequest());
         } 
         else if (envelope.has_pathinfrequest()) {
-            // std::cout << "Received PathInfoRequest from user " << user_id_ << std::endl;
             handle_path_inf_request(envelope.pathinfrequest());
         }
         else if (envelope.has_rewritefilerequest()) {
-            // std::cout << "Received RewriteFileRequest from user " << user_id_ << std::endl;
             handle_rewrite_file(envelope.rewritefilerequest());
         }
         else if (envelope.has_filepathrequest()) {
-            // std::cout << "Received RewriteFileRequest from user " << user_id_ << std::endl;
             handle_file_path(envelope.filepathrequest());
         }
         else {
@@ -152,19 +127,18 @@ private:
             send_error("Empty or unhandled packet action.");
         }
     } 
-                               // reqUserBuckets    
+
     void handle_user_bucket(const BucketsRequest& req);
-                            // addFile
-    void handle_add_file(const AddFileRequest& req);  // { boost::ignore_unused(req); }
-    void handle_list_request(const FilesFoldersListRequest& req);   // { boost::ignore_unused(req); }
-    void handle_delete_file(const DeleteFileRequest& req);  // { boost::ignore_unused(req); }
-    void handle_files_ids_request(const FilesIds& req);     // { boost::ignore_unused(req); }
-    void handle_path_inf_request(const PathInfoRequest& req);   // { boost::ignore_unused(req); }
+
+    void handle_add_file(const AddFileRequest& req);  
+    void handle_list_request(const FilesFoldersListRequest& req); 
+    void handle_delete_file(const DeleteFileRequest& req);
+    void handle_files_ids_request(const FilesIds& req); 
+    void handle_path_inf_request(const PathInfoRequest& req);
     void send_not_exist_response_async(const std::string& input_path, const std::string& s3_endpoint, const std::string& bucket_name);
     void handle_rewrite_file(const RewriteFileRequest& req);
     void handle_file_path(const FilePathRequest& req);
 
-//    void send_bucket_content_response_async(const std::string& input_path, const std::string& s3_endpoint, const std::string& bucket_name);
     void send_bucket_content_response_async(const std::shared_ptr<WssSession> self, const std::string& input_path, const std::string& s3_endpoint, const std::string& bucket_name);
 
     void send_error_to_socket(const std::string& context_msg, const std::string& error_msg);

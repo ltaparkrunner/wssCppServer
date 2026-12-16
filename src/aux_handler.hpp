@@ -8,22 +8,22 @@
 
 namespace AuxHandler {
 
-    // Внутренняя функция очистки отдельного сегмента (Аналог библиотеки sanitize-filename)
+    // Internal helper function to sanitize a single path segment (equivalent to the sanitize-filename library)
     inline std::string sanitize_segment(const std::string& segment) {
         std::string result = segment;
         
-        // 1. Удаляем запрещенные в именах файлов символы: / \ ? * : | < > "
+        // 1. Remove characters forbidden in filenames: / \ ? * : | < > "
         result.erase(std::remove_if(result.begin(), result.end(), [](unsigned char c) {
             return c == '/' || c == '\\' || c == '?' || c == '*' || 
                    c == ':' || c == '|' || c == '<' || c == '>' || c == '"';
         }), result.end());
 
-        // 2. Переводим в нижний регистр (как в вашем JS: .toLowerCase())
+        // 2. Convert to lowercase (equivalent to .toLowerCase())
         std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) {
             return std::tolower(c);
         });
 
-        // 3. Заменяем один или несколько пробелов на один дефис (Аналог: .replace(/\s+/g, '-'))
+        // 3. Replace one or more whitespace characters with a single hyphen (equivalent to .replace(/\s+/g, '-'))
         std::string space_cleaned;
         bool in_space = false;
         for (char c : result) {
@@ -40,23 +40,23 @@ namespace AuxHandler {
         return space_cleaned;
     }
 
-    // Полная копия функции sanitizeToPath из вашего JS-кода
+    // Sanitizes an input string into a clean relative path
     inline std::string sanitize_to_path(const std::string& input) {
         if (input.empty()) return "";
 
-        // Шаг 1: Заменяем обратные слеши на прямые
+        // Step 1: Replace backslashes with forward slashes
         std::string path_str = input;
         std::replace(path_str.begin(), path_str.end(), '\\', '/');
 
-        // Шаг 2 и 3: Разбиваем по слешам (это автоматически схлопывает кратные слеши 
-        // и игнорирует пустые сегменты в начале и конце — аналог тримминга и split('/'))
+        // Steps 2 & 3: Split by forward slashes (automatically collapses consecutive slashes
+        // and ignores leading/trailing empty segments — equivalent to trimming and split('/'))
         std::vector<std::string> segments;
         std::stringstream ss(path_str);
         std::string item;
         
         while (std::getline(ss, item, '/')) {
             if (!item.empty()) {
-                // Шаг 4: Очищаем каждый отдельный сегмент
+                // Step 4: Sanitize each individual segment
                 std::string sanitized = sanitize_segment(item);
                 if (!sanitized.empty()) {
                     segments.push_back(sanitized);
@@ -64,7 +64,7 @@ namespace AuxHandler {
             }
         }
 
-        // Собираем обратно через '/' (Аналог .join('/'))
+        // Join the sanitized segments back together with '/' (equivalent to .join('/'))
         std::string final_path;
         for (size_t i = 0; i < segments.size(); ++i) {
             final_path += segments[i];
@@ -75,7 +75,7 @@ namespace AuxHandler {
         return final_path;
     }
 
-    // Генератор UUID v4 (RFC 4122)
+    // UUID v4 generator (RFC 4122)
     inline std::string generate_uuid() {
         static std::random_device rd;
         static std::mt19937 gen(rd());
@@ -87,7 +87,7 @@ namespace AuxHandler {
         for (int i = 0; i < 8; i++) ss << dis(gen);
         ss << "-";
         for (int i = 0; i < 4; i++) ss << dis(gen);
-        ss << "-4"; // версия 4
+        ss << "-4"; // version 4
         for (int i = 0; i < 3; i++) ss << dis(gen);
         ss << "-";
         ss << dis2(gen);
@@ -96,31 +96,4 @@ namespace AuxHandler {
         for (int i = 0; i < 12; i++) ss << dis(gen);
         return ss.str();
     }
-
-    // Полная копия функции prepareFilename
-    // Возвращает структуру {uniqueName, ext}
-    // struct FilenameResult {
-    //     std::string uniqueName;
-    //     std::string ext;
-    // };
-
-    // inline FilenameResult prepare_filename(const std::string& original_name) {
-    //     std::string name_only = original_name;
-    //     std::string ext = "";
-
-    //     // Извлекаем расширение (Аналог path.extname)
-    //     size_t dot_pos = original_name.find_last_of(".");
-    //     if (dot_pos != std::string::npos && dot_pos != 0) {
-    //         name_only = original_name.substr(0, dot_pos);
-    //         ext = original_name.substr(dot_pos); // Сохраняет точку (например, ".png")
-    //     }
-
-    //     // Очищаем имя (Аналог safeName = sanitize(nameOnly)...)
-    //     std::string safe_name = sanitize_segment(name_only);
-
-    //     // Собираем финальное имя: ${uuidv4()}-${safeName}${ext}
-    //     std::string unique_name = generate_uuid() + "-" + safe_name + ext;
-
-    //     return FilenameResult{unique_name, ext};
-    // }
 }

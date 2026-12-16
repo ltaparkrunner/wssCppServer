@@ -16,7 +16,7 @@
 #include <aws/s3/model/CreateBucketRequest.h>
 #include <aws/s3/model/PutObjectRequest.h>
 #include <sstream>
-#include <variant> // Обязательно для std::visit
+#include <variant> // Required for std::visit
 
 #include <bsoncxx/builder/stream/document.hpp>
 #include <bsoncxx/builder/stream/helpers.hpp>
@@ -33,7 +33,6 @@
 #include "aux_handler.hpp"
 #include "image.pb.h"
 #include "wssSession.hpp"
-//  #include "httpHandlers.hpp"
 
 
 namespace asio = boost::asio;
@@ -53,7 +52,7 @@ class HttpServerSession : public std::enable_shared_from_this<HttpServerSession>
     Config& cfg_;
     bool is_auth_server_;
 
-    // Вспомогательный статический метод для правильной инициализации std::variant в списке инициализации
+    // Helper static method to properly initialize std::variant in the member initializer list
     static std::variant<tcp::socket, beast::ssl_stream<tcp::socket>> init_stream(tcp::socket&& socket, ssl::context& ctx, bool is_auth) {
         if (is_auth) {
             return std::variant<tcp::socket, beast::ssl_stream<tcp::socket>>{std::in_place_index<0>, std::move(socket)};

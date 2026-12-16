@@ -67,3 +67,18 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Environment variables & Secrets
+.env
+.env.*
+!.env.example
+
+# SSL/TLS Certificates & Private Keys
+*.pem
+*.key
+*.crt
+*.csr
+
+# IDE & Editor folders
+.vscode/
+.idea/

@@ -39,7 +39,7 @@ using json = nlohmann::json;
 inline std::string url_decode(const std::string& in);
 inline std::map<std::string, std::string> parse_form_body(const std::string& body);
 
-// Сетевой слушатель портов
+// СNetwork port listener
 class NetworkListener : public std::enable_shared_from_this<NetworkListener> {
     asio::io_context& ioc_;
     ssl::context& ctx_;
@@ -80,25 +80,22 @@ int main() {
 
     Aws::SDKOptions options;
     Aws::InitAPI(options);
-//    Aws::S3::S3Client s3_client;
 
-    // А. Настраиваем эндпоинт (например, http://localhost:9000/)
+    // A. Configure the endpoint (e.g., http://localhost:9000/)
     Aws::Client::ClientConfiguration client_config;
     client_config.endpointOverride = cfg.s3_endpoint; 
-    //  std::cout << "client_config.endpointOverride" << client_config.endpointOverride << std::endl;
-    // client_config.enableVirtualAddressing = false; 
 
-    // Б. Передаем ключи доступа из config.hpp
+    // B. Pass access credentials from config.hpp
     Aws::Auth::AWSCredentials credentials;
     credentials.SetAWSAccessKeyId(cfg.s3_access_key);
     credentials.SetAWSSecretKey(cfg.s3_secret_key);
 
-    // В. Создаем клиент с отключенной виртуальной адресацией (useVirtualAddressing = false)
+    // C. Create the client with virtual addressing disabled (useVirtualAddressing = false)
     Aws::S3::S3Client s3_client(
         credentials, 
         client_config, 
         Aws::Client::AWSAuthV4Signer::PayloadSigningPolicy::Never, 
-        false // <- ИСПРАВЛЕНИЕ: Это принудительно включает Path-Style адресацию для MinIO/LocalStack
+        false // <- Forces path-style addressing for MinIO/LocalStack compatibility
     );
 
     const int threads_count = std::max(1u, std::thread::hardware_concurrency());
@@ -118,7 +115,7 @@ int main() {
     for (int i = 0; i < threads_count - 1; ++i) {
         threads.emplace_back([&ioc]() { ioc.run(); });
     }
-    //  std::cout << "C++ Servers started. WSS on 8080, Auth REST on 8081." << std::endl;
+
     ioc.run();
 
     Aws::ShutdownAPI(options);

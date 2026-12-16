@@ -25,7 +25,7 @@ protobuf_generate(
     LANGUAGE cpp
 )
 
-# Добавляем явные пути поиска заголовочных файлов для таргета picture_server
+# Add explicit header search paths for the picture_server target
 target_include_directories(picture_server PRIVATE 
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src

@@ -1,4 +1,4 @@
-#include "httpServerSession.hpp" // Важно подключить заголовочный файл класса
+#include "httpServerSession.hpp" // Include the class header file
 #include "auxil.hpp"
 
 HttpServerSession::HttpServerSession(tcp::socket socket, ssl::context& ctx, Database& db, Aws::S3::S3Client& s3, Config& cfg, bool is_auth)
@@ -19,7 +19,7 @@ void HttpServerSession::start() {
 
 void HttpServerSession::do_read() {
     req_ = {};
-    // std::visit автоматически выберет нужный стрим/сокет для чтения
+
     std::visit([this](auto& active_stream) {
         http::async_read(active_stream, buffer_, req_, 
             beast::bind_front_handler(&HttpServerSession::on_read, shared_from_this()));
@@ -27,7 +27,7 @@ void HttpServerSession::do_read() {
 }
 
 void HttpServerSession::on_read(beast::error_code ec, std::size_t) {
-    // Проверяем ошибки чтения ДО логирования (фикс пустых строк в логе)
+    // Check for read errors BEFORE logging (prevents empty lines in the log)
     if (ec == http::error::end_of_stream) {
         std::cerr << "HTTP Connection closed by client." << std::endl;
         return;
@@ -37,10 +37,7 @@ void HttpServerSession::on_read(beast::error_code ec, std::size_t) {
         return;
     }
 
-    // Логируем только РЕАЛЬНО скачанный HTTP запрос
-    //  std::cout << "Received HTTP request: " << req_.method_string() << " " << req_.target() << std::endl;
-
-    // Обработка WebSocket апгрейда (только на основном порту 8080)
+    // Handle WebSocket upgrade (only on the main port 8080)
     if (!is_auth_server_ && websocket::is_upgrade(req_)) {
         std::string auth_header = std::string(req_[http::field::authorization]);
         if (auth_header.empty() || auth_header.rfind("Bearer ", 0) != 0) {
@@ -50,32 +47,26 @@ void HttpServerSession::on_read(beast::error_code ec, std::size_t) {
         
         std::string token = auth_header.substr(7);
         try {
-            // 1. Сначала просто декодируем токен (как и было изначально)
+            //  1. Decode the token first
             auto decoded = jwt::decode<jwt::traits::nlohmann_json>(token);
 
-            // 2. Создаем и настраиваем верификатор
+            // 2. Create and configure the verifier
             auto verifier = jwt::verify<jwt::traits::nlohmann_json>();
             verifier.allow_algorithm(jwt::algorithm::hs256{ std::string(cfg_.jwt_secret) });
             verifier.with_issuer(std::string("picture_server"));
             verifier.leeway(10); 
 
-            // 3. Вызываем verify. Метод принимает декодированный токен,
-            // проверяет его (exp, iss, подпись) и ничего не возвращает (void).
-            // Если что-то не так, он выбросит исключение и мы уйдем в catch.
+            // 3. Call verify(). It takes the decoded token, validates it (exp, iss, signature),
+            // and returns void. If validation fails, it throws an exception caught by the catch block.
             verifier.verify(decoded);
 
-            // 4. Если мы дошли сюда, токен 100% валиден. Работаем с объектом `decoded`
+            // 4. At this point, the token is guaranteed to be valid. Proceed using the `decoded` object
             nlohmann::json header_obj  = decoded.get_header_json();
             nlohmann::json payload_obj = decoded.get_payload_json();
 
-            // std::cout << "=== Beautiful Header ===\n"  << header_obj.dump(4)  << "\n\n";
-            // std::cout << "=== Beautiful Payload ===\n" << payload_obj.dump(4) << "\n";
-            // std::cout << "token: " << token << std::endl;
-            
             std::string user_id = decoded.get_payload_claim("id").as_string();
-            // std::cout << "user_id: " << user_id << std::endl;
 
-            // Передача в WebSocket сессию...
+            // Hand off to the WebSocket session...
             auto& ssl_stream = std::get<beast::ssl_stream<tcp::socket>>(stream_);
             auto wss = std::make_shared<WssSession>(
                 std::move(ssl_stream), 
@@ -106,7 +97,7 @@ void HttpServerSession::handle_rest_api() {
     std::string content_type = std::string(req_[http::field::content_type]);
     std::string username, password;
 
-    // Эмуляция Node.js (express.json / urlencoded) — парсим данные из любой структуры
+    // Emulate Node.js (express.json / urlencoded) — parse parameters from any payload format
     if (content_type.find("application/x-www-form-urlencoded") != std::string::npos) {
         auto fields = parse_form_body(req_.body());
         username = fields["username"];
@@ -117,12 +108,11 @@ void HttpServerSession::handle_rest_api() {
             username = body.value("username", "");
             password = body.value("password", "");
         } catch (...) {
-            // Если прилетел невалидный JSON
+            // Handle invalid JSON payload
         }
     }
 
     if (req_.method() == http::verb::post && req_.target() == "/auth/register") {
-        //  std::cout << "Received registration request: username=" << username << std::endl;
         
         if (username.empty() || password.empty()) {
             send_json_response(http::status::bad_request, json{{"error", "Missing fields"}});
@@ -131,7 +121,7 @@ void HttpServerSession::handle_rest_api() {
     
         auto self = shared_from_this();
         
-        // ИСПРАВЛЕНО: Используем std::visit для безопасного извлечения executor из std::variant
+        // Safely extract the executor from std::variant using std::visit
         auto thread_pool_executor = std::visit([](auto& s) { 
             return beast::get_lowest_layer(s).get_executor(); 
         }, stream_);
@@ -150,7 +140,7 @@ void HttpServerSession::handle_rest_api() {
                 );
                 
                 if (existing) {
-                    // ИСПРАВЛЕНО: Тоже через std::visit возвращаем задачу в I/O поток сокета
+                    // Dispatch the task back to the socket's I/O thread via std::visit
                     auto io_executor = std::visit([](auto& s) { return beast::get_lowest_layer(s).get_executor(); }, stream_);
                     boost::asio::post(io_executor, [this, self]() {
                         send_json_response(http::status::bad_request, json{{"error", "Пользователь уже существует"}});
@@ -163,9 +153,8 @@ void HttpServerSession::handle_rest_api() {
                 auto head_bucket_outcome = s3_client_.HeadBucket(head_bucket_req);
     
                 if (!head_bucket_outcome.IsSuccess()) {
-                    //  std::cout << "Bucket " << bucket_name << " does not exist. Creating..." << std::endl;
                     
-                    // ИСПРАВЛЕНО: Теперь инклуд подключен, ошибка incomplete type исчезнет
+                    // Header included to resolve the incomplete type error
                     Aws::S3::Model::CreateBucketRequest create_bucket_req;
                     create_bucket_req.SetBucket(bucket_name);
                     
@@ -188,7 +177,6 @@ void HttpServerSession::handle_rest_api() {
                 }
                 
                 std::string uid = user_res->inserted_id().get_oid().value.to_string();
-                //  std::cout << "Before placeholder initialization for user id: " << uid << std::endl;
     
                 std::string placeholder_path = users_prefix + "/" + uid + "/.placeholder";
                 
@@ -224,7 +212,7 @@ void HttpServerSession::handle_rest_api() {
     
                 std::string token = AuthUtils::generate_token(uid, cfg_.jwt_secret);
     
-                // ИСПРАВЛЕНО: Возвращаем отправку ответа через std::visit в I/O поток сокета
+                // Dispatch the response back to the socket's I/O thread via std::visit
                 auto io_executor = std::visit([](auto& s) { return beast::get_lowest_layer(s).get_executor(); }, stream_);
                 boost::asio::post(io_executor, [this, self, token]() {
                     send_json_response(http::status::created, json{
@@ -249,15 +237,14 @@ void HttpServerSession::handle_rest_api() {
         return;
     }
     else if (req_.method() == http::verb::post && req_.target() == "/auth/login") {
-        // std::cout << "Received login request: username=" << username << std::endl;
         
-        // 1. Быстрая проверка на пустые поля до ухода в пул потоков
+        // 1. Fast-fail check for empty fields before offloading to the thread pool
         if (username.empty() || password.empty()) {
             send_json_response(http::status::bad_request, json{{"error", "Missing fields"}});
             return;
         }
     
-        // Захватываем shared_ptr на сессию для предотвращения деструкции в фоне
+        // Capture a shared_ptr to the session to keep it alive during background execution
         auto self = shared_from_this();
         
         // Безопасно извлекаем executor через std::visit из std::variant stream_
@@ -265,19 +252,19 @@ void HttpServerSession::handle_rest_api() {
             return beast::get_lowest_layer(s).get_executor(); 
         }, stream_);
         
-        // Переносим блокирующую логику (БД и хэширование) в пул потоков
+        // Offload blocking operations (DB query and password hashing) to the thread pool
         boost::asio::post(thread_pool_executor, [=, this]() {
             try {
                 auto mongo_db = db_.get_db(); 
                 auto users_collection = mongo_db["users"];
     
-                // 2. Ищем пользователя в MongoDB по логину
+                // 2. Look up the user in MongoDB by username
                 auto user_doc = users_collection.find_one(
                     bsoncxx::builder::stream::document{} << "login" << username << bsoncxx::builder::stream::finalize
                 );
                 
                 if (!user_doc) {
-                    // Возвращаем отправку ответа "Неверный логин" в I/O поток сокета
+                    // Dispatch the "Invalid username" response back to the socket's I/O thread
                     auto io_executor = std::visit([](auto& s) { return beast::get_lowest_layer(s).get_executor(); }, stream_);
                     boost::asio::post(io_executor, [this, self]() {
                         send_json_response(http::status::unauthorized, json{{"error", "Неверный логин"}});
@@ -285,15 +272,14 @@ void HttpServerSession::handle_rest_api() {
                     return;
                 }
     
-                //  std::cout << "User found: " << username << std::endl;
                 auto view = user_doc->view();
                 std::string stored_hash{ view["password"].get_string().value };
                 std::string uid = view["_id"].get_oid().value.to_string();
     
-                // 3. Сверяем пароли. 
-                // ПРИМЕЧАНИЕ: Если AuthUtils::hash_password использует соль внутри хэша (например, bcrypt), 
-                // используйте ваш метод верификации, например: AuthUtils::verify_password(password, stored_hash).
-                // Если это простой хэш (SHA256/MD5), то метод ниже полностью корректен:
+                // 3. Verify passwords.
+                // NOTE: If AuthUtils::hash_password embeds a salt inside the hash (e.g., bcrypt),
+                // use a dedicated verification function such as AuthUtils::verify_password(password, stored_hash).
+                // For plain hashes (SHA256/MD5), the direct comparison below is valid:
                 std::string incoming_hash = AuthUtils::hash_password(password);
                 
                 if (incoming_hash != stored_hash) {
@@ -304,12 +290,10 @@ void HttpServerSession::handle_rest_api() {
                     return;
                 }
     
-                //  std::cout << "Correct password: " << username << std::endl;
-    
-                // 4. JWT: Генерация токена доступа
+                // 4. JWT: Generate access token
                 std::string token = AuthUtils::generate_token(uid, cfg_.jwt_secret);
     
-                // 5. Успешный ответ клиенту
+                // 5. Send success response to the client
                 auto io_executor = std::visit([](auto& s) { return beast::get_lowest_layer(s).get_executor(); }, stream_);
                 boost::asio::post(io_executor, [this, self, token]() {
                     send_json_response(http::status::ok, json{{"token", token}});
@@ -339,12 +323,12 @@ void HttpServerSession::send_json_response(http::status status, const json& body
     auto res = std::make_shared<http::response<http::string_body>>(status, req_.version());
     res->set(http::field::content_type, "application/json");
     res->body() = body.dump();
-    res->keep_alive(req_.keep_alive()); // Передаем состояние Keep-Alive клиенту
+    res->keep_alive(req_.keep_alive()); // Propagate the Keep-Alive state to the client
     res->prepare_payload();
 
     std::visit([this, res](auto& active_stream) {
         http::async_write(active_stream, *res, [self = shared_from_this(), res](beast::error_code ec, std::size_t) {
-            // Фикс KEEP-ALIVE (как в Node.js): взводим чтение следующего запроса в этом же сокете
+            // Keep-Alive handling: queue reading the next request on the same socket
             if (!ec && res->keep_alive()) {
                 self->do_read();
             }

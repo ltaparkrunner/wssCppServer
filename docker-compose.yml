@@ -4,11 +4,11 @@ services:
     build: 
       context: .
       dockerfile: Dockerfile
-    #   target: builder # Указывает Docker остановить сборку ровно на этапе FROM ... AS builder
-    # command: sleep infinity # Заменяет финальный запуск на бесконечный сон
+    #   target: builder # Stop the Docker build at the 'FROM ... AS builder' stage
+    # command: sleep infinity # Override the entrypoint with an infinite sleep for debugging
     ports:
       - "8081:8081" # REST API Авторизации
-      - "8082:8080" # Защищенный WebSocket (WSS)
+      - "8082:8080" # Secure WebSocket (WSS)
     environment:
       - MONGO_URL=mongodb://mongo:27017/images_db
       - S3_ENDPOINT=http://minio:9000/
@@ -22,7 +22,7 @@ services:
       mongo:
         condition: service_started
       minio:
-        condition: service_healthy # Ждем полной готовности API хранилища
+        condition: service_healthy # Wait until the storage API is fully ready
 
   mongo:
     image: mongo:latest

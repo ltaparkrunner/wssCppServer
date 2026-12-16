@@ -1,5 +1,5 @@
 // handlers.cpp
-#include "wssSession.hpp" // Важно подключить заголовочный файл класса
+#include "wssSession.hpp" // Include the class header file
 #include "auxil.hpp"
 #include <iostream>
 #include <regex>
@@ -7,67 +7,59 @@
 #include <bsoncxx/builder/stream/document.hpp>
 
 void WssSession::handle_user_bucket(const BucketsRequest& req) {
-    //  std::cout << "handle_user_bucket" << std::endl;
     auto self = shared_from_this();
     auto thread_pool_executor = ws_.get_executor();
 
-    // Уходим в пул потоков, так как синхронный запрос к S3 заблокирует сокет
+    // Offload to a thread pool since synchronous S3 requests will block the socket
     boost::asio::post(thread_pool_executor, [this, self, req]() {
         try {
             std::string bucket_name = cfg_.s3_bucket;
             std::string s3_endpoint = cfg_.s3_endpoint;
-            // AWS S3: Проверяем существование бакета через HeadBucket
+            // AWS S3: Check if the bucket exists using HeadBucket
             Aws::S3::Model::HeadBucketRequest head_bucket_req;
             head_bucket_req.SetBucket(bucket_name);
 
             auto head_bucket_outcome = s3_client_.HeadBucket(head_bucket_req);
-            //  std::cout << "boost::asio::post(thread_pool_executor, [this, self, req]() bucket_name: " << bucket_name 
-            // << "head_bucket_outcome.IsSuccess(): " << head_bucket_outcome.IsSuccess() << std::endl;
             if (head_bucket_outcome.IsSuccess()) {
-                // Бакет существует: формируем успешный ответ аналогично Node.js
-                //  std::cout << "bucketInfo: " << bucket_name << std::endl;
-
-                // Получаем endpoint из конфигурации s3_client (в AWS SDK C++ это клиентская конфигурация)
-                // Если у вас кастомный эндпоинт (например, MinIO), подставьте его из cfg_ или s3_client_
-                //std::string s3_url = "https://" + bucket_name + ":/"; 
+                // Bucket exists: build a success response matching the Node.js implementation
+                // Retrieve the endpoint from the s3_client configuration
+                // Substitute the custom endpoint (e.g., MinIO) from cfg_ or s3_client_ if used
                 std::string s3_url = s3_endpoint  + bucket_name + "/"; 
-                // Если используется кастомный эндпоинт: "http://127.0.0" + bucket_name + "/"
+                // For a custom endpoint, format as: "http://127.0.0" + bucket_name + "/"
 
-                // Возвращаемся в I/O поток для отправки сообщения
+                // Switch back to the I/O thread to send the response
                 boost::asio::post(ws_.get_executor(), [this, self, bucket_name, s3_url]() {
                     ServerEnvelope response;
                     response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
                     
-                    // Заполняем структуру buckets -> bucketInf на основе вашей Protobuf схемы
+                    // Populate the buckets -> bucketInf structure according to the Protobuf schema
                     auto* buckets_msg = response.mutable_buckets();
-                    auto* bucket_info = buckets_msg->add_bucketinf(); // Предполагается, что это repeated поле
+                    auto* bucket_info = buckets_msg->add_bucketinf(); // Assumed to be a repeated field
                     bucket_info->set_bucketname(bucket_name);
                     bucket_info->set_url(s3_url);
-                    //  std::cout << "bucket_name: " << bucket_name << "  s3_url: " << s3_url << std::endl;
                     this->send_envelope(response);
                 });
 
             } else {
-                // Бакет не найден или произошла другая ошибка (например, 404 или Access Denied)
+                // Bucket not found or another error occurred (e.g., 404 or Access Denied)
                 auto aws_error = head_bucket_outcome.GetError();
                 auto status_code = aws_error.GetResponseCode();
 
                 if (status_code == Aws::Http::HttpResponseCode::NOT_FOUND) {
-                    // Ошибка 404: Бакет не найден
+                    // Error 404: Bucket not found
                     boost::asio::post(ws_.get_executor(), [this, self, aws_error]() {
                         ServerEnvelope response;
                         response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
                         
                         auto* server_resp = response.mutable_serverresp();
                         server_resp->set_content("Bucket images not found");
-                        // Передаем ошибку в поле status (в Protobuf это строка или структура)
+                        // Set the error in the status field
                         server_resp->set_status(aws_error.GetMessage()); 
 
-                        //  std::cout << "Response for non-existing path (404): " << aws_error.GetMessage() << std::endl;
                         this->send_envelope(response);
                     });
                 } else {
-                    // Любая другая ошибка (например, 403 Access Denied)
+                    // Handle other errors (e.g., 403 Access Denied)
                     boost::asio::post(ws_.get_executor(), [this, self, aws_error]() {
                         ServerEnvelope response;
                         response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
@@ -76,7 +68,6 @@ void WssSession::handle_user_bucket(const BucketsRequest& req) {
                         server_resp->set_content("Access denied or other error: " + aws_error.GetMessage());
                         server_resp->set_status(aws_error.GetMessage());
 
-                        //  std::cout << "Response for non-existing path (Error): " << aws_error.GetMessage() << std::endl;
                         this->send_envelope(response);
                     });
                 }
@@ -85,7 +76,7 @@ void WssSession::handle_user_bucket(const BucketsRequest& req) {
         } catch (const std::exception& e) {
             std::cerr << "Error in handle_user_bucket: " << e.what() << std::endl;
             
-            // В случае непредвиденного исключения отправляем общую ошибку
+            // Send a generic error on an unexpected exception
             boost::asio::post(ws_.get_executor(), [this, self, error_msg = std::string(e.what())]() {
                 ServerEnvelope response;
                 response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
@@ -102,24 +93,22 @@ void WssSession::handle_add_file(const AddFileRequest& req) {
     auto self = shared_from_this();
     auto thread_pool_executor = ws_.get_executor();
 
-    // Уходим в пул потоков, так как операции с S3 и Mongo заблокируют сокет
+    // Offload to a thread pool since S3 and MongoDB operations will block the socket
     boost::asio::post(thread_pool_executor, [this, self, req]() {
         try {
             std::string file_name = req.filename();
             std::string folder_name = req.folder();
             std::string info = req.info();
             
-            // В Protobuf поле типа 'bytes' в C++ мапится в std::string, содержащую бинарные данные
+            // In C++, Protobuf 'bytes' fields map to std::string containing binary data
             std::string img_data = req.data(); 
             std::size_t img_data_length = img_data.length();
-
-            //  std::cout << "Buffer size: " << img_data_length << std::endl;
 
             auto mongo_db = db_.get_db();
             auto users_collection = mongo_db["users"];
             auto records_collection = mongo_db["ImageRecord"];
 
-            // 1. Ищем логин пользователя по его user_id_ (ObjectId)
+            // 1. Look up the user's login by user_id_ (ObjectId)
             std::string usr_login = "Unknown";
             try {
                 bsoncxx::oid user_oid(user_id_);
@@ -133,7 +122,7 @@ void WssSession::handle_add_file(const AddFileRequest& req) {
                 std::cerr << "Failed to find user for login logging: " << e.what() << std::endl;
             }
 
-            // 2. Формируем targetFolder аналогично Node.js
+            // 2. Build targetFolder matching the Node.js logic
             std::string users_prefix = "USERS";
             std::string user_base_path = users_prefix + "/" + user_id_;
             std::string target_folder;
@@ -148,15 +137,15 @@ void WssSession::handle_add_file(const AddFileRequest& req) {
                 }
             }
 
-            // 3. ПРОВЕРКА НА УНИКАЛЬНОСТЬ ИМЕНИ ФАЙЛА В MONGODB
-            // Разделяем имя и расширение с помощью вашей структуры/логики из prepare_filename
+            // 3. Check filename uniqueness in MongoDB
+            // Split the filename and extension using prepare_filename
             FilenameInfo fn_info = prepare_filename(file_name);
             
-            // Сохраняем базовое имя и расширение для генерации новых вариантов
-            std::string base_name = fn_info.unique_name; // Предполагается, что это поле есть в FilenameInfo
-            std::string ext = fn_info.ext;             // Например, ".jpg" или "jpg"
+            // Store the base name and extension to generate unique variants
+            std::string base_name = fn_info.unique_name; // Ensure FilenameInfo contains this field
+            std::string ext = fn_info.ext;             // e.g., ".jpg" or "jpg"
             
-            // Нормализуем точку в расширении
+            // Normalize the leading dot in the file extension
             std::string ext_with_dot = ext;
             if (!ext_with_dot.empty() && ext_with_dot[0] != '.') {
                 ext_with_dot = "." + ext_with_dot;
@@ -168,7 +157,7 @@ void WssSession::handle_add_file(const AddFileRequest& req) {
             using bsoncxx::builder::stream::document;
             using bsoncxx::builder::stream::finalize;
 
-            // Цикл работает до тех пор, пока в данной папке существует файл с таким originalName
+            // Loop until a unique originalName is found within the target folder
             while (true) {
                 auto duplicate_query = document{} 
                     << "folder" << target_folder 
@@ -177,37 +166,26 @@ void WssSession::handle_add_file(const AddFileRequest& req) {
                 
                 auto exists = records_collection.find_one(duplicate_query.view());
                 if (!exists) {
-                    // Файла с таким именем в папке нет, имя свободно!
+                    // Filename is available in this folder
                     break;
                 }
 
-                // Если файл найден, пересобираем имя: "имя(1).ext", "имя(2).ext"
+                // File exists; append a counter: "name(1).ext", "name(2).ext"
                 final_original_name = base_name + "(" + std::to_string(counter) + ")" + ext_with_dot;
                 counter++;
             }
 
-            // Корректируем fn_info под новое уникальное имя, если оно изменилось
+            // Update fn_info with the new unique name if it was modified
             if (counter > 1) {
-                //  std::cout << "Filename collision detected! Renamed to: " << final_original_name << std::endl;
-                // Перегенерируем внутреннее уникальное имя (для UUID s3Key, если ваша prepare_filename это делает)
-                // Или просто обновляем имена, в зависимости от логики вашего метода:
+            // Regenerate the internal unique name (e.g., UUID for s3Key) if required by prepare_filename
+            // Or update the name fields directly depending on the method logic:
                 fn_info = prepare_filename(final_original_name);
             }
 
             std::string s3_key = target_folder + fn_info.unique_name;
             std::string bucket_name = cfg_.s3_bucket;
 
-            // std::cout << " fileName= " << final_original_name 
-            //           << " usrLogin = " << usr_login
-            //           << " folder = " << folder_name 
-            //           << " info = " << info << std::endl;
-
-            // std::cout << "uniqueName: " << fn_info.unique_name 
-            //           << " s3Key= " << s3_key 
-            //           << " targetFolder: " << target_folder 
-            //           << " ext: " << fn_info.ext << std::endl;
-
-            // 4. AWS S3: Загружаем файл через PutObjectRequest
+            // 4. AWS S3: Upload the file via PutObjectRequest
             Aws::S3::Model::PutObjectRequest put_obj_req;
             put_obj_req.SetBucket(bucket_name);
             put_obj_req.SetKey(s3_key);
@@ -219,9 +197,8 @@ void WssSession::handle_add_file(const AddFileRequest& req) {
             if (!put_obj_outcome.IsSuccess()) {
                 throw std::runtime_error("Failed to upload file to S3: " + put_obj_outcome.GetError().GetMessage());
             }
-            // std::cout << " s3Client.send(command) successful " << s3_key << std::endl;
 
-            // 5. MongoDB: Сохраняем метаданные в ImageRecord
+            // 5. MongoDB: Save file metadata to ImageRecord
             using bsoncxx::builder::stream::open_document;
             using bsoncxx::builder::stream::close_document;
 
@@ -241,12 +218,9 @@ void WssSession::handle_add_file(const AddFileRequest& req) {
             auto insert_res = records_collection.insert_one(meta_doc.view());
             if (insert_res) {
                 std::string mongo_id = insert_res->inserted_id().get_oid().value.to_string();
-                // std::cout << "Saved image " << fn_info.unique_name 
-                //           << " for user " << usr_login 
-                //           << " with ID: " << mongo_id << std::endl;
             }
 
-            // 6. Возвращаем отправку успешного ответа в основной I/O поток сокета
+            // 6. Dispatch the success response back to the main socket I/O thread
             boost::asio::post(ws_.get_executor(), [this, self]() {
                 ServerEnvelope response;
                 response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
@@ -268,42 +242,39 @@ void WssSession::handle_list_request(const FilesFoldersListRequest& req) {
     auto self = shared_from_this();
     auto thread_pool_executor = ws_.get_executor();
 
-    // Переносим тяжелую логику (БД и S3) в пул потоков
+    // Offload blocking DB and S3 operations to a thread pool
     boost::asio::post(thread_pool_executor, [this, self, req]() {
         try {
-            // В зависимости от вашего .proto имя сеттера/геттера может быть foldername() или folder_name()
+            // Getter/setter name (foldername() or folder_name()) depends on the .proto schema
             std::string folder_name = req.foldername();
-            //  std::cout << "function handleListRequest folderName: " << folder_name << std::endl;
 
             if (!folder_name.empty() && folder_name.back() == '/') {
                 folder_name.pop_back();
             }
 
-            std::string users_prefix = "USERS"; // Аналог переменной ${USERS}
+            std::string users_prefix = "USERS"; // Equivalent to the ${USERS} variable
             std::string user_base_path = users_prefix + "/" + user_id_;
             std::string target_folder;
 
-            // Формируем targetFolder аналогично логике на Node.js
+            // Build targetFolder matching the Node.js logic
             if (folder_name.rfind(user_base_path, 0) == 0) {
                 target_folder = (folder_name.back() == '/') ? folder_name : (folder_name + "/");
             } else {
                 if (folder_name.empty()) {
                     target_folder = user_base_path + "/";
                 } else {
-                    // Используем вашу функцию очистки пути sanitizeToPath, если она определена, 
-                    // либо подставляем строку напрямую
+                    // Sanitize the path using sanitizeToPath if available, or use the raw string
                     target_folder = user_base_path + "/" + folder_name + "/";
                 }
             }
 
             std::string bucket_name = cfg_.s3_bucket;
             std::string s3_endpoint = cfg_.s3_endpoint;
-            //  std::cout << "targetFolder: " << target_folder << "  BUCKET: " << bucket_name << std::endl;
 
             auto mongo_db = db_.get_db();
             auto collection = mongo_db["ImageRecord"];
 
-            // --- 1. ПОЛУЧАЕМ РЕАЛЬНЫЕ ФАЙЛЫ В ПАПКЕ (ImageRecord.find) ---
+            // --- 1. Fetch files in the target folder (ImageRecord.find) ---
             using bsoncxx::builder::stream::document;
             using bsoncxx::builder::stream::finalize;
             using bsoncxx::builder::stream::open_array;
@@ -316,7 +287,7 @@ void WssSession::handle_list_request(const FilesFoldersListRequest& req) {
                                           << finalize;
             auto files_cursor = collection.find(files_query.view());
 
-            //  Структуры для накопления ответов перед отправкой в поток сокета
+            //  Containers to collect response items before dispatching to the socket thread
             struct FilePayloadItem {
                 std::string file_name;
                 std::string mongo_id;
@@ -325,17 +296,15 @@ void WssSession::handle_list_request(const FilesFoldersListRequest& req) {
             };
             std::vector<FilePayloadItem> files_payload;
 
-//            int s3_expires = cfg_.get_s3_expires() > 0 ? cfg_.get_s3_expires() : 3600;
             int s3_expires = cfg_.s3_ref_expires > 0 ? cfg_.s3_ref_expires : 3600;
 
             for (auto&& doc : files_cursor) {
-                //  auto view = doc.view();
                 std::string s3_key{ doc["s3Key"].get_string().value };
                 std::string original_name{ doc["originalName"].get_string().value };
                 int64_t file_size = doc["size"] ? doc["size"].get_int64().value : 0;
                 std::string mongo_id = doc["_id"].get_oid().value.to_string();
 
-                // Генерация временной ссылки S3 (Presigned URL)
+                // Generate a temporary S3 Presigned URL
                 Aws::Http::URI uri = s3_client_.GeneratePresignedUrl(
                     bucket_name, 
                     s3_key, 
@@ -345,25 +314,24 @@ void WssSession::handle_list_request(const FilesFoldersListRequest& req) {
 
                 files_payload.push_back({original_name, mongo_id, uri.GetURIString(), file_size});
             }
-            //  std::cout << "Real files in folder count: " << files_payload.size() << std::endl;
 
-            // --- 2. НАХОДИМ ВИРТУАЛЬНЫЕ ПОДПАПКИ (ImageRecord.aggregate) ---
+            // --- 2. Find virtual subfolders (ImageRecord.aggregate) ---
             mongocxx::pipeline pipeline;
             
-            // Стейдж 1: $match по регулярному выражению ^targetFolder[^/]+
+            // Stage 1: $match by regex ^targetFolder[^/]+
             std::string regex_pattern = "^" + target_folder + "[^/]+";
             pipeline.match(document{} << "bucket" << bucket_name 
                                       << "folder" << bsoncxx::types::b_regex{regex_pattern} 
                                       << finalize);
 
-            // Стейдж 2: $project для relativeFolder (обрезаем префикс текущей папки)
+            // Stage 2: $project relativeFolder (strip the current folder prefix)
             pipeline.project(document{} 
                 << "relativeFolder" << open_document 
                     << "$substr" << open_array << "$folder" << static_cast<int32_t>(target_folder.length()) << -1 << close_array 
                 << close_document 
                 << finalize);
 
-            // Стейдж 3: $project для folderNm (берем первый сегмент до слэша)
+            // Stage 3: $project folderNm (extract the first path segment before the slash)
             pipeline.project(document{} 
                 << "folderNm" << open_document 
                     << "$arrayElemAt" << open_array 
@@ -373,7 +341,7 @@ void WssSession::handle_list_request(const FilesFoldersListRequest& req) {
                 << close_document 
                 << finalize);
 
-            // Стейдж 4: $group по уникальным именам папок
+            // Stage 4: $group by unique folder names
             pipeline.group(document{} << "_id" << "$folderNm" << finalize);
 
             auto folders_cursor = collection.aggregate(pipeline);
@@ -384,13 +352,12 @@ void WssSession::handle_list_request(const FilesFoldersListRequest& req) {
             };
             std::vector<FolderPayloadItem> folders_payload;
 
-            // Нормализуем эндпоинт для конструирования путей
+            // Normalize the endpoint URL for path construction
             std::string minio_path = s3_endpoint;
             if (!minio_path.empty() && minio_path.back() != '/') minio_path += "/";
             minio_path += bucket_name + "/";
 
             for (auto&& doc : folders_cursor) {
-                // auto view = doc.view();
                 if (!doc["_id"] || doc["_id"].type() == bsoncxx::type::k_null) continue;
                 
                 std::string folder_nm{ doc["_id"].get_string().value };
@@ -400,34 +367,32 @@ void WssSession::handle_list_request(const FilesFoldersListRequest& req) {
 
                 folders_payload.push_back({folder_nm, folder_url});
             }
-            // std::cout << "Real folders in folder count: " << folders_payload.size() << std::endl;
-            // std::cout << "minio_path: " << minio_path << std::endl;
-            // --- 3. СБОРКА И ОТПРАВКА ОТВЕТА В ПОТОКЕ СОКЕТА ---
+
+            // --- 3. Assemble and send the response on the socket I/O thread ---
             std::string full_folder = s3_endpoint + cfg_.s3_bucket + "/" + target_folder;
             boost::asio::post(ws_.get_executor(), [this, self, files_payload, folders_payload, full_folder]() {
                 ServerEnvelope response;
                 response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
                 auto* list_resp = response.mutable_listresponse();
 
-                // Заполняем файлы в Protobuf (repeated поле)
+                // Populate files in the Protobuf message (repeated field)
                 for (const auto& file : files_payload) {
                     auto* f = list_resp->add_files();
                     f->set_filename(file.file_name);
                     f->set_mongoid(file.mongo_id);
-                    //  std::cout << "file.url: " << file.url << std::endl;
+
                     f->set_url(file.url);
                     f->set_size(file.size);
                 }
 
-                // Заполняем папки в Protobuf (repeated поле)
+                // Populate folders in the Protobuf message (repeated field)
                 for (const auto& folder : folders_payload) {
                     auto* f = list_resp->add_folders();
                     f->set_foldername(folder.folder_name);
-                    //  std::cout << "folder.url: " << folder.url << std::endl;
+
                     f->set_url(folder.url);
                 } 
                 list_resp->set_foldername(full_folder);
-                //  std::cout << "Final response payload prepared. Sending... netPath:" /* << response.netpath() */ << std::endl;
                 this->send_envelope(response);
             });
 
@@ -441,20 +406,17 @@ void WssSession::handle_delete_file(const DeleteFileRequest& req) {
     auto self = shared_from_this();
     auto thread_pool_executor = ws_.get_executor();
 
-    // Переносим блокирующую логику работы с БД и S3 в пул потоков
+    // Offload blocking DB and S3 operations to a thread pool
     boost::asio::post(thread_pool_executor, [this, self, req]() {
         try {
-            // В зависимости от вашей .proto-схемы имя геттера может быть mongoid() или mongo_id()
+            // Getter name (mongoid() or mongo_id()) depends on the .proto schema
             std::string mongo_id_str = req.mongoid(); 
-            std::string file_name = req.filename(); // Передается для логирования (fname в JS)
-
-            // std::cout << "deleteFile: fname = " << file_name 
-            //           << " mongoId = " << mongo_id_str << std::endl;
+            std::string file_name = req.filename(); // Passed for logging purposes (fname in JS)
 
             auto mongo_db = db_.get_db();
             auto collection = mongo_db["ImageRecord"];
 
-            // 1. Поиск записи в MongoDB по её ObjectId
+            // 1. Look up the MongoDB record by its ObjectId
             bsoncxx::oid mongo_oid(mongo_id_str);
             using bsoncxx::builder::stream::document;
             using bsoncxx::builder::stream::finalize;
@@ -464,18 +426,16 @@ void WssSession::handle_delete_file(const DeleteFileRequest& req) {
 
             if (!record_opt) {
                 std::cerr << "Запись не найдена в базе данных" << std::endl;
-                // При необходимости здесь можно отправить клиенту пакет со статусом "error"
+                // Optionally send an error status packet to the client here
                 return;
             }
 
-            // Извлекаем s3Key из найденного документа
+            // Extract s3Key from the retrieved document
             auto record_view = record_opt->view();
-            // std::string s3_key{ record_view["s3Key"].get_string().value };
-            // std::string s3_key = record_view["s3Key"].get_string().value.to_string();
             std::string s3_key = std::string(record_view["s3Key"].get_string().value);
             std::string bucket_name = cfg_.s3_bucket;
 
-            // 2. AWS S3: Удаление физического объекта из бакета
+            // 2. AWS S3: Delete the object from the bucket
             Aws::S3::Model::DeleteObjectRequest delete_obj_req;
             delete_obj_req.SetBucket(bucket_name);
             delete_obj_req.SetKey(s3_key);
@@ -484,13 +444,11 @@ void WssSession::handle_delete_file(const DeleteFileRequest& req) {
             if (!delete_obj_outcome.IsSuccess()) {
                 throw std::runtime_error("Не удалось удалить файл из S3: " + delete_obj_outcome.GetError().GetMessage());
             }
-            // std::cout << "Файл " << s3_key << " удален из MinIO" << std::endl;
 
-            // 3. MongoDB: Удаление метаданных из коллекции
+            // 3. MongoDB: Delete file metadata from the collection
             collection.delete_one(query.view());
-            // std::cout << "Запись " << mongo_id_str << " удалена из MongoDB" << std::endl;
 
-            // 4. Возвращаем отправку успешного ответа в основной I/O поток сокета
+            // 4. Dispatch the success response back to the main socket I/O thread
             boost::asio::post(ws_.get_executor(), [this, self, file_name, bucket_name]() {
                 ServerEnvelope response;
                 response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
@@ -500,12 +458,11 @@ void WssSession::handle_delete_file(const DeleteFileRequest& req) {
                 server_resp->set_status("success");
 
                 this->send_envelope(response);
-                // std::cout << "Delete document off " << file_name << " from " << bucket_name << std::endl;
             });
 
         } catch (const std::exception& e) {
             std::cerr << "Error in handle_delete_file: " << e.what() << std::endl;
-            // Код обработки ошибок (опционально: отправка status: "error" клиенту)
+            // Error handling (optionally send status: "error" to the client)
         }
     });
 }
@@ -514,10 +471,10 @@ void WssSession::handle_files_ids_request(const FilesIds& req) {
     auto self = shared_from_this();
     auto thread_pool_executor = ws_.get_executor();
 
-    // Отправляем тяжелую логику работы с БД и AWS S3 в пул потоков
+    // Offload blocking DB and AWS S3 operations to a thread pool
     boost::asio::post(thread_pool_executor, [this, self, req]() {
         try {
-            // Структура для временного хранения элементов ответа перед отправкой в поток сокета
+            // Temporary container for response items before dispatching to the socket thread
             struct FileInfoItem {
                 std::string file_name;
                 std::string mongo_id;
@@ -530,14 +487,12 @@ void WssSession::handle_files_ids_request(const FilesIds& req) {
             auto collection = mongo_db["ImageRecord"];
             
             std::string bucket_name = cfg_.s3_bucket;
-            int s3_expires = 360; // Значение по умолчанию (аналог || 360 из JS)
+            int s3_expires = 360; // Default value (equivalent to || 360 in JS)
 
-            // Проходим по всем MongoDB ID, переданным в Protobuf (поле repeated)
-            // ПРИМЕЧАНИЕ: Имя геттера (например, mongoids()) зависит от вашего .proto файла
+            // Iterate over all MongoDB IDs passed in the Protobuf repeated field
+            // Note: Getter name (e.g., mongoids()) depends on the .proto schema
             for (int i = 0; i < req.mongoids_size(); ++i) {
                 std::string id_str = req.mongoids(i);
-                // std::cout << "Processing ID: " << id_str << std::endl;
-
                 try {
                     bsoncxx::oid mongo_oid(id_str);
                     using bsoncxx::builder::stream::document;
@@ -565,7 +520,6 @@ void WssSession::handle_files_ids_request(const FilesIds& req) {
 
                         files_payload.push_back({original_name, mongo_id, uri.GetURIString(), file_size});
                     } else {
-                        // std::cout << "Record with ID " << id_str << " not found in MongoDB" << std::endl;
                         files_payload.push_back({"", id_str, "", 0});
                     }
                 } catch (const std::exception& e) {
@@ -611,7 +565,6 @@ void WssSession::handle_file_path(const FilePathRequest& req) {
     boost::asio::post(thread_pool_executor, [this, self, req]() {
         try {
             std::string input_path = req.netpath();
-            // std::cout << "Processing FilePathRequest for: " << input_path << std::endl;
 
             // Структура для временного хранения элементов ответа (совпадает по логике с вашей)
             struct FileInfoItem {
@@ -638,7 +591,6 @@ void WssSession::handle_file_path(const FilePathRequest& req) {
             std::string users_prefix = "USERS";
             std::string user_base_path = users_prefix + "/" + user_id_;
             auto query = document{} << "s3Key" << user_base_path + "/" + input_path << finalize;
-            // std::cout << "query: " << bsoncxx::to_json(query.view()) << std::endl;
             auto record_opt = collection.find_one(query.view());
 
             if (record_opt) {
@@ -646,7 +598,6 @@ void WssSession::handle_file_path(const FilePathRequest& req) {
 
                 auto record_view = record_opt->view();
                 is_file_found = true;
-                // std::cout << "The file is found: " << record_view["s3Key"].get_string().value << std::endl;
                 std::string s3_key = std::string(record_view["s3Key"].get_string().value);
                 std::string original_name = std::string(record_view["originalName"].get_string().value);
                 int64_t file_size = record_view["size"] ? record_view["size"].get_int64().value : 0;
@@ -680,7 +631,6 @@ void WssSession::handle_file_path(const FilePathRequest& req) {
                 boost::asio::post(ws_.get_executor(), [this, self, input_path, s3_endpoint, bucket_name]() {
                     FilesFoldersListRequest list_req;
                     list_req.set_foldername("");
-                    // std::cout << ":handle_path_inf_request input_path 2 : " << input_path << std::endl;
                     this->handle_list_request(list_req); 
 
                     ServerEnvelope response;
@@ -718,9 +668,6 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
             std::string prefix = users_prefix + "/" + user_id_;
             std::string formatted_path = input_path;
 
-            // std::cout << "input_path: " << input_path << "  prefix: " << prefix << "  formatted_path: " 
-            // << formatted_path << std::endl;
-
             // 1. Обеспечиваем наличие префикса в пути
             if (formatted_path.rfind(prefix, 0) != 0) { 
                 if (formatted_path.rfind(users_prefix, 0) == 0) {
@@ -729,9 +676,6 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
                     formatted_path = prefix + "/" + formatted_path;
                 }
             }
-
-            // std::cout << "input_path: " << input_path << "  prefix: " << prefix << "  formatted_path: " 
-            // << formatted_path << std::endl;
 
             bool is_explicit_folder = !formatted_path.empty() && formatted_path.back() == '/';
 
@@ -744,7 +688,6 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
             std::string bucket_name = cfg_.s3_bucket;
             int s3_expires = 360; // Значение по умолчанию (в Config этого поля нет)
 
-            // std::cout << "is3_endpoint : " << s3_endpoint << "  bucket_name: " << bucket_name << std::endl;
             // --- КЕЙС 1: Путь заканчивается на "/" ---
             if (is_explicit_folder) {
                 // std::cout << " is_explicit_folder " << std::endl;
@@ -754,27 +697,23 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
                 std::string pattern = "^" + sanitizeToPath(formatted_path);
                 auto query = document{} << "folder" << bsoncxx::types::b_regex{pattern} << finalize;
 
-                // std::cout << "query: " << bsoncxx::to_json(query.view()) << std::endl;
-                
                 mongocxx::options::find opts{};
                 opts.projection(document{} << "_id" << 1 << finalize);
 
                 auto doc = collection.find_one(query.view(), opts);
 
                 if (doc) {
-                    // std::cout << " if (doc) " << std::endl;
                     // Возвращаем вызовы в поток сокета (I/O thread) для безопасной отправки
                     boost::asio::post(ws_.get_executor(), [this, self, input_path, s3_endpoint, bucket_name]() {
                         FilesFoldersListRequest list_req;
                         list_req.set_foldername(input_path);
-                        // std::cout << ":handle_path_inf_request input_path 1 : " << input_path << std::endl;
+
                         this->handle_list_request(list_req); 
 
                         ServerEnvelope response;
                         response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
                         auto* path_resp = response.mutable_pathinfresponse();
                         path_resp->set_netpath(s3_endpoint + bucket_name + "/" + input_path);
-                        // std::cout << "mutable_pathinfresponse set_netpath: " << s3_endpoint + bucket_name + "/" + input_path << std::endl;
                         path_resp->set_netstorepath("");
                         path_resp->set_result("folder");
 
@@ -782,7 +721,6 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
                     });
                     return;
                 } else {
-                    // std::cout << " if (doc) else " << std::endl;
                     send_not_exist_response_async(input_path, s3_endpoint, bucket_name);
                     return;
                 }
@@ -804,11 +742,9 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
                 auto folder_doc = collection.find_one(folder_query.view(), opts);
 
                 if (folder_doc) {
-                    // std::cout << "folder_doc " << std::endl;
                     boost::asio::post(ws_.get_executor(), [this, self, input_path, s3_endpoint, bucket_name]() {
                         FilesFoldersListRequest list_req;
                         list_req.set_foldername(input_path);
-                        // std::cout << ":handle_path_inf_request input_path 2 : " << input_path << std::endl;
                         this->handle_list_request(list_req); 
 
                         ServerEnvelope response;
@@ -826,7 +762,6 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
 
             // --- КЕЙС 3: Поиск файла по s3Key или комбинации (folder + originalName) ---
             {
-                // std::cout << "КЕЙС 3: Поиск файла по s3Key или комбинации (folder + originalName) " << std::endl;
                 using bsoncxx::builder::stream::document;
                 using bsoncxx::builder::stream::open_array;
                 using bsoncxx::builder::stream::close_array;
@@ -859,10 +794,8 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
                 auto file_doc = collection.find_one(file_query.view(), opts);
 
                 if (file_doc) {
-                    // std::cout << "file_doc " << std::endl;
                     auto view = file_doc->view();
-                    // std::string s3_key = view["s3Key"].get_string().value.to_string();
-                    // std::string original_name = view["originalName"].get_string().value.to_string();
+
                     std::string s3_key { view["s3Key"].get_string().value };
                     std::string original_name { view["originalName"].get_string().value };
                     int64_t file_size = view["size"] ? view["size"].get_int64().value : 0;
@@ -888,7 +821,7 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
                         file_info->set_mongoid(mongo_id);
                         file_info->set_url(signed_url);
                         file_info->set_size(file_size);
-                        // std::cout << ":handle_path_inf_request signed_url 3 : " << signed_url << std::endl;
+
                         this->send_envelope(response);
                     });
                     return;
@@ -896,11 +829,9 @@ void WssSession::handle_path_inf_request(const PathInfoRequest& req) {
             }
 
             // --- КЕЙС 4: Ничего не найдено ---
-            // std::cout << "send_not_exist_response_async " << std::endl;
-            //send_not_exist_response_async(input_path, s3_endpoint, bucket_name);
             send_bucket_content_response_async(self, input_path, s3_endpoint, bucket_name);
         } catch (const std::exception& e) {
-            // std::cout << "Exception in handle_path_inf_request thread: " << e.what() << std::endl;
+
             std::cerr << "Exception in handle_path_inf_request thread: " << e.what() << std::endl;
         }
     });
@@ -917,8 +848,6 @@ void WssSession::handle_rewrite_file(const RewriteFileRequest& req) {
             auto mongo_db = db_.get_db();
             auto records_collection = mongo_db["ImageRecord"];
 
-            // std::cout << "handle_rewrite_file target_folder_name: " << target_folder_name << 
-            // "  file_path: " << req.fileid() << "  file_id: " << req.fileid() << std::endl;
             bsoncxx::oid file_oid(req.fileid());
             using bsoncxx::builder::stream::document;
             using bsoncxx::builder::stream::finalize;
@@ -953,8 +882,6 @@ void WssSession::handle_rewrite_file(const RewriteFileRequest& req) {
                     target_folder = user_base_path + "/" + target_folder_name + "/";
                 }
             }
-            // std::cout << "handle_rewrite_file target_folder: " << target_folder << 
-            //    "  file_path: " << req.fileid() << std::endl;
 
             // 3. Защита от коллизий (проверяем существование файла в целевой папке)
             size_t dot_idx = original_name.find_last_of(".");
@@ -1017,11 +944,8 @@ void WssSession::handle_rewrite_file(const RewriteFileRequest& req) {
             auto insert_res = records_collection.insert_one(meta_doc.view());
             if (insert_res) {
                 std::string new_mongo_id = insert_res->inserted_id().get_oid().value.to_string();
-                // std::cout << "Copied file record successfully. New ID: " << new_mongo_id << std::endl;
             }
 
-            // std::cout << "handle_rewrite_file target_folder: " << target_folder << 
-            //    "  original_name: " << original_name << std::endl; 
             // 7. Ответ в I/O поток сокета
             boost::asio::post(ws_.get_executor(), [this, self]() {
                 ServerEnvelope response;
@@ -1044,7 +968,7 @@ void WssSession::send_bucket_content_response_async(const std::shared_ptr<WssSes
     boost::asio::post(ws_.get_executor(), [this, self, input_path, s3_endpoint, bucket_name]() {
         FilesFoldersListRequest list_req;
         list_req.set_foldername("");
-        // std::cout << ":handle_path_inf_request input_path 2 : " << input_path << std::endl;
+
         this->handle_list_request(list_req); 
 
         ServerEnvelope response;
@@ -1067,7 +991,6 @@ void WssSession::send_not_exist_response_async(const std::string& input_path, co
         response.set_type(ServerEnvelope_Type_SERVER_MESSAGE);
         auto* path_resp = response.mutable_pathinfresponse();
         path_resp->set_netpath(s3_endpoint + bucket_name + "/" + input_path + "/");
-        // std::cout << "end_not_exist_response_async set_netpath: " << s3_endpoint + bucket_name + "/" + input_path + "/" << std::endl;
         path_resp->set_netstorepath("");
         path_resp->set_result("not exist");
 

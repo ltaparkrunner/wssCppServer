@@ -1,4 +1,4 @@
-# === ЭТАП 1: Сборка зависимостей и сервера ===
+# === STAGE 1: Build dependencies and the server ===
 FROM ubuntu:24.04 AS builder
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -24,7 +24,7 @@ RUN H="https://github.com" && R="microsoft/vcpkg/archive/refs/heads/master.zip" 
 RUN ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
 ENV VVCPKG_ROOT=/opt/vcpkg
 
-# ИСПРАВЛЕНО ТУТ: Убран несуществующий libbcrypt, оставлен только чистый рабочий стек
+# Install required C++ dependencies via vcpkg
 RUN /opt/vcpkg/vcpkg install \
     boost-asio \
     boost-beast \
@@ -51,7 +51,7 @@ RUN cmake -G Ninja -B build -S . \
 
 RUN cmake --build build --config Release --target install
 
-# === ЭТАП 2: Финальный легковесный рантайм-контейнер ===
+# === STAGE 2: Final lightweight runtime image ===
 FROM ubuntu:24.04
 WORKDIR /app
 

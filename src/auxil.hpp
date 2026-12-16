@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <vector>
 
-// Декодирование URL-символов (заменяет %20 на пробелы, %3A на двоеточия и т.д.)
+// Decode URL-encoded characters (replaces %20 with spaces, %3A with colons, etc.)
 inline std::string url_decode(const std::string& in) {
     std::string out;
     out.reserve(in.size());
@@ -27,7 +27,7 @@ inline std::string url_decode(const std::string& in) {
                 }
             }
         } else if (in[i] == '+') {
-            out += ' '; // В urlencoded + означает пробел
+            out += ' '; // In URL-encoded strings, '+' represents a space
         } else {
             out += in[i];
         }
@@ -35,7 +35,7 @@ inline std::string url_decode(const std::string& in) {
     return out;
 }
 
-// Извлечение параметров из x-www-form-urlencoded тела запроса
+// Extract parameters from an x-www-form-urlencoded request body
 inline std::map<std::string, std::string> parse_form_body(const std::string& body) {
     std::map<std::string, std::string> params;
     std::istringstream ss(body);
@@ -51,7 +51,7 @@ inline std::map<std::string, std::string> parse_form_body(const std::string& bod
     return params;
 }
 
-// Аналог Node.js функции prepareFilename
+// Equivalent to the Node.js prepareFilename function
 struct FilenameInfo {
     std::string unique_name;
     std::string ext;

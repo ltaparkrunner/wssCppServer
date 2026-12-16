@@ -6,7 +6,7 @@
 #include <openssl/sha.h>
 #include <nlohmann/json.hpp>
 
-// Подключаем официальный заголовок трейтов nlohmann_json, поставляемый vcpkg
+// Include the official nlohmann_json traits header provided by vcpkg
 #include <jwt-cpp/traits/nlohmann-json/traits.h>
 #include <jwt-cpp/jwt.h>
 
@@ -43,7 +43,7 @@ namespace AuthUtils {
     }
 
     inline std::string generate_token(const std::string& user_id, const std::string& secret) {
-        // Теперь нативный синтаксис jwt-cpp отработает идеально
+        // Enables native jwt-cpp syntax support
         auto token = jwt::create<jwt::traits::nlohmann_json>()
             .set_issuer("picture_server")
             .set_type("JWS")
